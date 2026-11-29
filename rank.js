@@ -262,8 +262,11 @@
   function scheduleCloudSync() {
     if (!currentUser) return;
     if (isAdminUser()) {
-      needSync = false;
-      setSyncStatus('👑 Chế độ Admin (Ẩn BXH)', '#fbbf24');
+      setSyncStatus('👑 Chờ đồng bộ Admin...', '#fbbf24');
+      if (debounceSyncTimer) clearTimeout(debounceSyncTimer);
+      debounceSyncTimer = setTimeout(function () {
+        syncToCloud(false);
+      }, 2000);
       return;
     }
     if (isCurrentUserBanned) {
@@ -620,7 +623,7 @@
       clearTimeout(debounceSyncTimer);
       debounceSyncTimer = null;
     }
-    if (currentUser && !isAdminUser() && !isCurrentUserBanned) {
+    if (currentUser && !isCurrentUserBanned) {
       needSync = true;
       await syncToCloud(true);
     }
@@ -683,19 +686,64 @@
     return out;
   }
 
+  function progressScore(p) {
+    if (!p || typeof p !== 'object') return -1;
+    const seenCnt = p.seen && typeof p.seen === 'object' ? Object.keys(p.seen).length : 0;
+    const eco = p.economy || {};
+    const lv = Math.max(1, Number(eco.level) || 1);
+    const exp = Math.max(0, Number(eco.exp) || 0);
+    const totalXu = Math.max(0, Number(eco.totalXuEarned) || 0);
+    const streakCur = p.streak ? (Number(p.streak.current) || 0) : 0;
+    return seenCnt * 1000 + (lv - 1) * 500 + exp + totalXu + streakCur * 50;
+  }
+
   function mergeAppProgress(localObj, cloudObj) {
     if (!cloudObj) return localObj;
     if (!localObj) return cloudObj;
 
+    const localHas = hasMeaningfulProgress(localObj);
+    const cloudHas = hasMeaningfulProgress(cloudObj);
+    if (!localHas && cloudHas) return JSON.parse(JSON.stringify(cloudObj));
+    if (localHas && !cloudHas) return JSON.parse(JSON.stringify(localObj));
+
     const localTs = Number(localObj.lastModified) || 0;
     const cloudTs = Number(cloudObj.lastModified) || 0;
-    const primary = localTs > cloudTs ? localObj : cloudObj;
-    const secondary = localTs > cloudTs ? cloudObj : localObj;
+    const localScore = progressScore(localObj);
+    const cloudScore = progressScore(cloudObj);
+
+    // Ưu tiên bản có dữ liệu tiến độ cao hơn; nếu ngang nhau thì lấy bản mới hơn
+    const useLocalPrimary = (localScore !== cloudScore) ? (localScore > cloudScore) : (localTs >= cloudTs);
+    const primary = useLocalPrimary ? localObj : cloudObj;
+    const secondary = useLocalPrimary ? cloudObj : localObj;
 
     const merged = JSON.parse(JSON.stringify(primary));
     merged.seen = Object.assign({}, secondary.seen || {}, primary.seen || {});
     merged.marks = Object.assign({}, secondary.marks || {}, primary.marks || {});
     merged.activity = Object.assign({}, secondary.activity || {}, primary.activity || {});
+
+    // Hợp nhất Chuỗi ngày học (Streak)
+    const pStreak = primary.streak || { current: 0, best: 0, lastDate: null };
+    const sStreak = secondary.streak || { current: 0, best: 0, lastDate: null };
+    const bestStreak = Math.max(Number(pStreak.best) || 0, Number(sStreak.best) || 0);
+    let curStreak = Number(pStreak.current) || 0;
+    let lastDate = pStreak.lastDate || null;
+    if ((sStreak.lastDate || '') > (lastDate || '') || ((sStreak.lastDate || '') === (lastDate || '') && (Number(sStreak.current) || 0) > curStreak)) {
+      curStreak = Number(sStreak.current) || 0;
+      lastDate = sStreak.lastDate || lastDate;
+    }
+    merged.streak = { current: curStreak, best: Math.max(bestStreak, curStreak), lastDate: lastDate };
+
+    // Hợp nhất Nhiệm vụ ngày nếu cùng ngày
+    if (primary.daily && secondary.daily && primary.daily.date && primary.daily.date === secondary.daily.date) {
+      merged.daily = {
+        date: primary.daily.date,
+        correct: Math.max(Number(primary.daily.correct) || 0, Number(secondary.daily.correct) || 0),
+        bestStreak: Math.max(Number(primary.daily.bestStreak) || 0, Number(secondary.daily.bestStreak) || 0),
+        streakNow: Math.max(Number(primary.daily.streakNow) || 0, Number(secondary.daily.streakNow) || 0),
+        games: Math.max(Number(primary.daily.games) || 0, Number(secondary.daily.games) || 0),
+        claimed: Object.assign({}, secondary.daily.claimed || {}, primary.daily.claimed || {})
+      };
+    }
 
     const stats = Object.assign({}, secondary.stats || {});
     Object.keys(primary.stats || {}).forEach(function (ch) {
@@ -751,9 +799,32 @@
   async function syncToCloud(force) {
     if (!currentUser) return false;
     if (isAdminUser()) {
-      needSync = false;
-      setSyncStatus('👑 Chế độ Admin (Ẩn BXH)', '#fbbf24');
-      return true;
+      if (!force && !needSync) return true;
+      if (isSyncing && !force) return false;
+      isSyncing = true;
+      setSyncStatus('🔄 Đang đồng bộ Admin...', '#38bdf8');
+      try {
+        const appJson = localStorage.getItem(APP_STORE_KEY) || '';
+        if (appJson) {
+          try { localStorage.setItem(userAppKey(currentUser.uid), appJson); } catch (e) {}
+        }
+        const adminPayload = {
+          name: (currentUser.displayName || 'Admin').slice(0, 40),
+          appProgressJson: appJson.slice(0, 350000),
+          appProgressUpdatedAt: Date.now(),
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        };
+        await db.collection('admin_progress').doc(currentUser.uid).set(adminPayload, { merge: true });
+        needSync = false;
+        setSyncStatus('☁️ Đã đồng bộ Admin (Ẩn BXH)', '#4ade80');
+        return true;
+      } catch (e) {
+        console.error('Lỗi đồng bộ Admin:', e);
+        setSyncStatus('⚠️ Chưa đồng bộ Admin (kiểm tra Rules)', '#f87171');
+        return false;
+      } finally {
+        isSyncing = false;
+      }
     }
     if (isCurrentUserBanned) {
       needSync = false;
@@ -802,15 +873,15 @@
   }
 
   setInterval(function () {
-    if (needSync && !isAdminUser() && !isCurrentUserBanned) syncToCloud(false);
+    if (needSync && !isCurrentUserBanned) syncToCloud(false);
   }, 45000);
 
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && needSync && !isAdminUser() && !isCurrentUserBanned) syncToCloud(true);
+    if (document.hidden && needSync && !isCurrentUserBanned) syncToCloud(true);
   });
 
   window.addEventListener('pagehide', function () {
-    if (needSync && !isAdminUser() && !isCurrentUserBanned) syncToCloud(true);
+    if (needSync && !isCurrentUserBanned) syncToCloud(true);
   });
 
   auth.onAuthStateChanged(async function (user) {
@@ -824,7 +895,7 @@
       return;
     }
 
-    // Nếu là Admin: ẩn popup ủng hộ, giữ tiến độ học cục bộ trên máy, tuyệt đối không ghi lên BXH
+    // Nếu là Admin: ẩn popup ủng hộ, đồng bộ tiến độ vào collection riêng admin_progress (tuyệt đối không ghi lên BXH)
     if (isAdminUser(user)) {
       window.__trietSkipSupportAuto = true;
       const supOverlay = document.getElementById('supportOverlay');
@@ -832,14 +903,30 @@
         supOverlay.hidden = true;
         document.documentElement.classList.remove('support-open');
       }
+      setSyncStatus('🔄 Đang tải tiến độ Admin...', '#38bdf8');
       const localAdminApp = parseJsonSafe(localStorage.getItem(APP_STORE_KEY)) || parseJsonSafe(localStorage.getItem(userAppKey(user.uid)));
-      localStorage.setItem(ACTIVE_UID_KEY, user.uid);
-      if (localAdminApp && appBridge && typeof appBridge.applySyncedAppProgress === 'function') {
-        appBridge.applySyncedAppProgress(localAdminApp);
+      let cloudAdminApp = null;
+      try {
+        const adminDoc = await db.collection('admin_progress').doc(user.uid).get();
+        if (adminDoc.exists) {
+          cloudAdminApp = parseJsonSafe((adminDoc.data() || {}).appProgressJson);
+        }
+      } catch (err) {
+        console.warn('Không đọc được admin_progress từ Cloud:', err);
       }
-      needSync = false;
+
+      const resolvedAdminApp = mergeAppProgress(localAdminApp, cloudAdminApp) || localAdminApp || {};
+      const resolvedAdminJson = JSON.stringify(resolvedAdminApp);
+      localStorage.setItem(ACTIVE_UID_KEY, user.uid);
+      localStorage.setItem(APP_STORE_KEY, resolvedAdminJson);
+      localStorage.setItem(userAppKey(user.uid), resolvedAdminJson);
+
+      if (appBridge && typeof appBridge.applySyncedAppProgress === 'function') {
+        appBridge.applySyncedAppProgress(resolvedAdminApp);
+      }
       updateRankUI();
-      setSyncStatus('👑 Chế độ Admin (Ẩn BXH)', '#fbbf24');
+      needSync = true;
+      await syncToCloud(true);
       return;
     }
 
@@ -971,7 +1058,7 @@
     modal.style.display = 'flex';
     listEl.innerHTML = 'Đang tải bảng xếp hạng...';
 
-    if (needSync && !isAdminUser() && !isCurrentUserBanned) await syncToCloud(false);
+    if (needSync && !isCurrentUserBanned) await syncToCloud(false);
 
     const snapshot = await db.collection('leaderboard')
       .orderBy('rp', 'desc')

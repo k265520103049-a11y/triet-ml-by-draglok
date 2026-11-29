@@ -75,6 +75,11 @@ service cloud.firestore {
       );
     }
 
+        // Tiến độ học tập riêng của Quản trị viên (tách khỏi BXH công khai)
+    match /admin_progress/{userId} {
+      allow read, write: if isAdmin() && request.auth.uid == userId;
+    }
+
     // Danh sách tài khoản bị Admin khóa khỏi BXH
     match /banned/{userId} {
       allow read: if isAdmin() || (request.auth != null && request.auth.uid == userId);
