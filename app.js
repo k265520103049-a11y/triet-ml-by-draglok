@@ -4249,7 +4249,7 @@
               h('div', { class: 'num', style: 'color:var(--good)' }, '+' + totalExpGot),
               h('div', { class: 'lbl' }, 'Điểm EXP'))),
           h('div', { class: 'row', style: 'justify-content:center;margin-top:14px' },
-            h('button', { class: 'btn primary big', onclick: startSuddenDeath }, '🔥 Chơi lại ngay'),
+           h('button', { class: 'btn primary', onclick: startSuddenDeath }, '🔥 Chơi lại ngay'),
             h('button', { class: 'btn', onclick: gameMenu }, '📺 Đấu trường Gameshow'),
             h('button', { class: 'btn', onclick: home }, 'Trang chủ'))),
         h('h2', { style: 'margin:0' }, '📖 Xem lại câu hỏi vừa dừng bước'),
