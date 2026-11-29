@@ -648,6 +648,23 @@
       if (on) el.setAttribute('aria-current', 'page');
       else el.removeAttribute('aria-current');
     });
+    var mobSet = document.getElementById('navSettingsMobile');
+    if (mobSet) {
+      var isSet = activeId === 'navSettings';
+      mobSet.classList.toggle('active', isSet);
+      if (isSet) mobSet.setAttribute('aria-current', 'page');
+      else mobSet.removeAttribute('aria-current');
+    }
+    var navWrap = document.getElementById('mainNav');
+    var activeBtn = activeId ? document.getElementById(activeId) : null;
+    if (navWrap && activeBtn && navWrap.contains(activeBtn) && navWrap.scrollWidth > navWrap.clientWidth) {
+      var targetLeft = activeBtn.offsetLeft - (navWrap.clientWidth / 2) + (activeBtn.offsetWidth / 2);
+      try {
+        navWrap.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+      } catch (e) {
+        navWrap.scrollLeft = Math.max(0, targetLeft);
+      }
+    }
   }
 
   function toast(msg, type) {
@@ -4068,7 +4085,7 @@
   })();
 
   /* ==========================================================================
-   * 💀 TÍNH NĂNG 3: CHẾ ĐỘ SINH TỬ (SUDDEN DEATH — SAI 1 CÂU DỪNG CUỘC CHƠI)
+   * 💀 TÍNH NĂNG 3: ĐẤU TRƯỜNG SINH TỬ (SUDDEN DEATH ARENA)
    * ========================================================================== */
   var SD_SECONDS = 15;
 
@@ -4081,6 +4098,7 @@
     S.current = makeItem(q);
     S.locked = false;
     S.picked = null;
+    S.justScored = false;
     S.qStart = Date.now();
     S.lastTickSec = SD_SECONDS;
     renderSuddenDeath();
@@ -4104,6 +4122,8 @@
       over: false,
       overReason: '',
       picked: null,
+      justScored: false,
+      prevBest: stat('suddendeath').best || 0,
       qStart: Date.now(),
       lastTickSec: SD_SECONDS
     };
@@ -4117,10 +4137,15 @@
 
       var bar = document.getElementById('sdTimerBar');
       var txt = document.getElementById('sdTimerText');
+      var box = document.getElementById('sdTimerBox');
       if (bar) {
         bar.style.width = pct.toFixed(1) + '%';
         bar.classList.toggle('warn', left <= 7 && left > 4);
         bar.classList.toggle('danger', left <= 4);
+      }
+      if (box) {
+        box.classList.toggle('warn', left <= 7 && left > 4);
+        box.classList.toggle('danger', left <= 4);
       }
       if (txt) {
         txt.textContent = left.toFixed(1) + 's';
@@ -4147,6 +4172,7 @@
 
     if (ok) {
       S.streak += 1;
+      S.justScored = true;
       var mult = 1 + Math.floor(S.streak / 5) * 0.5;
       var stepXu = Math.round(4 * mult);
       var milestoneBonus = (S.streak % 5 === 0) ? (S.streak * 2) : 0;
@@ -4202,23 +4228,31 @@
     var mult = (1 + Math.floor(S.streak / 5) * 0.5).toFixed(1).replace(/\.0$/, '');
 
     if (S.over) {
+      var bestVal = stat('suddendeath').best || 0;
+      var totalXuGot = S.finalReward ? S.finalReward.xu : S.xuEarned;
+      var totalExpGot = S.finalReward ? S.finalReward.exp : S.expEarned;
       mount(h('div', { class: 'stack' },
-        h('div', { class: 'card score' },
-          h('div', { class: 'eyebrow' }, '💀 CHẾ ĐỘ SINH TỬ · GAME OVER'),
-          h('h2', { style: 'margin:4px 0;color:var(--bad)' }, S.overReason),
-          h('div', { class: 'big' }, S.streak + ' câu'),
-          h('p', { style: 'margin:4px 0' },
-            S.isNewRecord && S.streak > 0
-              ? h('b', { style: 'color:var(--gold)' }, '🏆 KỶ LỤC MỚI! (Kỷ lục cũ: ' + (stat('suddendeath').best === S.streak ? 'đã bị phá vỡ' : stat('suddendeath').best) + ')')
-              : ('Kỷ lục cá nhân cao nhất: ' + (stat('suddendeath').best || 0) + ' câu')),
-          S.finalReward
-            ? h('p', { class: 'ok-t' }, '🎁 Tổng thưởng nhận được: +' + S.finalReward.xu + ' Xu Triết & +' + S.finalReward.exp + ' EXP')
-            : null,
+        h('div', { class: 'card score sd-gameover-card' },
+          h('div', { class: 'eyebrow' }, '💀 ĐẤU TRƯỜNG SINH TỬ · KẾT THÚC'),
+          h('h2', { style: 'margin:4px 0 6px;color:var(--bad)' }, S.overReason),
+          S.isNewRecord && S.streak > 0
+            ? h('div', { class: 'sd-record-banner' }, '🏆 KỶ LỤC CÁ NHÂN MỚI! (Kỷ lục cũ: ' + (S.prevBest || 0) + ' câu)')
+            : h('p', { class: 'muted small', style: 'margin:2px 0 6px' }, 'Kỷ lục cá nhân cao nhất: ', h('b', null, bestVal + ' câu')),
+          h('div', { class: 'sd-summary-grid' },
+            h('div', { class: 'sd-summary-item' },
+              h('div', { class: 'num', style: 'color:var(--accent)' }, '🔥 ' + S.streak),
+              h('div', { class: 'lbl' }, 'Chuỗi sống sót')),
+            h('div', { class: 'sd-summary-item' },
+              h('div', { class: 'num', style: 'color:var(--gold)' }, '+' + totalXuGot),
+              h('div', { class: 'lbl' }, 'Xu Triết nhận')),
+            h('div', { class: 'sd-summary-item' },
+              h('div', { class: 'num', style: 'color:var(--good)' }, '+' + totalExpGot),
+              h('div', { class: 'lbl' }, 'Điểm EXP'))),
           h('div', { class: 'row', style: 'justify-content:center;margin-top:14px' },
             h('button', { class: 'btn primary big', onclick: startSuddenDeath }, '🔥 Chơi lại ngay'),
             h('button', { class: 'btn', onclick: gameMenu }, '📺 Đấu trường Gameshow'),
             h('button', { class: 'btn', onclick: home }, 'Trang chủ'))),
-        h('h2', { style: 'margin:0' }, 'Câu hỏi đã dừng bước'),
+        h('h2', { style: 'margin:0' }, '📖 Xem lại câu hỏi vừa dừng bước'),
         reviewCard(it.q, it)));
       return;
     }
@@ -4236,20 +4270,45 @@
 
     var left = Math.max(0, SD_SECONDS - (Date.now() - S.qStart) / 1000);
     var pct = Math.max(0, Math.min(100, (left / SD_SECONDS) * 100));
+    var stepInCycle = S.streak % 5;
+    var nextMilestone = (Math.floor(S.streak / 5) + 1) * 5;
+    var nextBonusXu = nextMilestone * 2;
+    var dots = [0, 1, 2, 3, 4].map(function (idx) {
+      var cls = 'sd-dot';
+      if (idx < stepInCycle) cls += ' filled';
+      else if (idx === stepInCycle) cls += ' next';
+      return h('span', { class: cls });
+    });
 
     mount(h('div', { class: 'stack' },
-      h('div', { class: 'hud' },
-        h('div', null, h('b', null, '💀 Chế độ Sinh tử (Sai 1 câu dừng ngay)')),
-        h('div', { class: 'stats' },
-          h('span', null, '🔥 Chuỗi: ', h('b', null, S.streak)),
-          h('span', null, '⚡ Hệ số Xu: ', h('b', null, 'x' + mult)),
-          h('span', null, '⏱ ', h('b', { id: 'sdTimerText' }, left.toFixed(1) + 's')))),
-      h('div', { class: 'sd-timer-wrap', title: 'Thời gian còn lại của câu hiện tại' },
-        h('div', {
-          id: 'sdTimerBar',
-          class: 'sd-timer-bar' + (left <= 4 ? ' danger' : (left <= 7 ? ' warn' : '')),
-          style: 'width:' + pct.toFixed(1) + '%'
-        })),
+      h('div', { class: 'sd-arena-shell' + (S.justScored ? ' sd-flash-ok' : '') },
+        h('div', { class: 'sd-arena-top' },
+          h('div', { class: 'sd-arena-badge' }, '💀 ĐẤU TRƯỜNG SINH TỬ · SAI 1 CÂU DỪNG NGAY'),
+          h('div', { class: 'sd-milestone-row', title: 'Hoàn thành đủ 5 câu để nhận thưởng nóng Xu Triết' },
+            h('span', null, 'Mốc +' + nextBonusXu + ' Xu:'),
+            h('div', { class: 'sd-dots' }, dots))),
+        h('div', { class: 'sd-arena-head' },
+          h('div', { class: 'sd-stat-box' },
+            h('span', { class: 'sd-stat-lbl' }, '🔥 Chuỗi sống sót'),
+            h('span', { class: 'sd-stat-val' }, S.streak + ' câu')),
+          h('div', { class: 'sd-stat-box' },
+            h('span', { class: 'sd-stat-lbl' }, '⚡ Hệ số thưởng'),
+            h('span', { class: 'sd-stat-val', style: 'color:var(--gold)' }, 'x' + mult)),
+          h('div', { class: 'sd-stat-box' },
+            h('span', { class: 'sd-stat-lbl' }, '🪙 Tích lũy lượt'),
+            h('span', { class: 'sd-stat-val', style: 'color:var(--good)' }, '+' + S.xuEarned + ' Xu · +' + S.expEarned + ' EXP')),
+          h('div', {
+            id: 'sdTimerBox',
+            class: 'sd-stat-box timer-box' + (left <= 4 ? ' danger' : (left <= 7 ? ' warn' : ''))
+          },
+            h('span', { class: 'sd-stat-lbl' }, '⏱ Thời gian'),
+            h('span', { class: 'sd-stat-val', id: 'sdTimerText' }, left.toFixed(1) + 's'))),
+        h('div', { class: 'sd-timer-wrap', title: 'Thời gian còn lại của câu hiện tại' },
+          h('div', {
+            id: 'sdTimerBar',
+            class: 'sd-timer-bar' + (left <= 4 ? ' danger' : (left <= 7 ? ' warn' : '')),
+            style: 'width:' + pct.toFixed(1) + '%'
+          }))),
       h('div', { class: 'card qcard' },
         qHeader(it, 'Câu sinh tử #' + (S.streak + 1)),
         h('div', { class: 'qtext' }, it.q.q),
@@ -4290,6 +4349,8 @@
     });
   }
   document.getElementById('navSettings').addEventListener('click', openSettings);
+  var navSettingsMobEl = document.getElementById('navSettingsMobile');
+  if (navSettingsMobEl) navSettingsMobEl.addEventListener('click', openSettings);
 
   window.addEventListener('pagehide', saveSession);
   document.addEventListener('visibilitychange', function () { if (document.hidden) saveSession(); });
